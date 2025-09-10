@@ -1,0 +1,87 @@
+#!/bin/bash
+
+# Script to install and test three different webservers 
+
+# Initial update and installs
+sudo apt update
+sudo apt install -y apache2 nginx lighttpd bc curl sysstat
+
+# Make a test html directory
+sudo mkdir -p /var/www/html
+
+# Create small file
+sudo touch /var/www/html/index.html
+sudo chmod 666 /var/www/html/index.html
+echo "<html>" >> /var/www/html/index.html
+echo "<head><title>Test Page</title></head>" >> /var/www/html/index.html
+echo "<body>" >> /var/www/html/index.html
+echo "<h1>Server Test</h1>" >> /var/www/html/index.html
+echo "<p>Test content here</p>" >> /var/www/html/index.html
+echo "<script>document.write(new Date())</script>" >> /var/www/html/index.html
+echo "</body>" >> /var/www/html/index.html
+echo "</html>" >> /var/www/html/index.html
+sudo chmod 644 /var/www/html/index.html
+
+# Create big file
+sudo touch /var/www/html/big.html
+sudo chmod 666 /var/www/html/big.html
+echo "<html><body><h1>Big File</h1>" >> /var/www/html/big.html
+for i in {1..30}; do
+    echo "<p>This is paragraph $i for testing larger files.</p>" >> /var/www/html/big.html
+done
+echo "</body></html>" >> /var/www/html/big.html
+sudo chmod 644 /var/www/html/big.html
+
+# Performance Testing Loop
+for server in apache2 nginx lighttpd; do
+    sudo systemctl stop apache2 nginx lighttpd 2>/dev/null
+    sudo systemctl start $server
+    sleep 3
+    echo "$server results:"
+
+# Test response time with time command
+    echo "Time command measurement:"
+    time curl -s http://localhost/ > /dev/null
+# Test response time multiple times with curl
+    total=0
+    for i in {1..5}; do
+        time_result=$(curl -s -w "%{time_total}" -o /dev/null http://localhost/)
+        total=$(echo "$total + $time_result" | bc -l)
+    done
+    avg=$(echo "scale=6; $total / 5" | bc -l)
+    echo "Curl average response time: ${avg}s"
+
+# Start concurrent requests in background
+    for i in {1..8}; do
+        curl -s http://localhost/ > /dev/null &
+    done
+
+# Monitor with top while concurrent requests run
+    echo "CPU usage with top:"
+    sleep 1
+    top -b -n1 | head -5
+    wait
+
+# Check memory with awk manually
+    echo "Memory calculation with awk:"
+    free -m > /tmp/memory_output
+    total_mem=$(cat /tmp/memory_output | awk 'NR==2{print $2}')
+    used_mem=$(cat /tmp/memory_output | awk 'NR==2{print $3}')
+    mem_percent=$(echo "scale=1; $used_mem * 100 / $total_mem" | bc -l)
+    echo "Total memory: ${total_mem}MB"
+    echo "Used memory: ${used_mem}MB"
+    echo "Memory percentage: ${mem_percent}%"
+
+# Use sar for system activity if available
+    if command -v sar >/dev/null; then
+        echo "System activity with sar:"
+        sar -u 1 1
+    else
+        echo "sar not available"
+    fi
+
+    echo
+done
+
+# System Cleanup
+sudo systemctl stop apache2 nginx lighttpd 2>/dev/null
